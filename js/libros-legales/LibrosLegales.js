@@ -261,13 +261,36 @@
                 '<td class="td-money">' + fMoney(anulado ? 0 : (r.exentas||0)   * sign) + '</td>' +
                 '<td class="td-money">' + fMoney(anulado ? 0 : (r.gravadas||0)  * sign) + '</td>' +
                 '<td class="td-money">' + fMoney(anulado ? 0 : exp               * sign) + '</td>' +
-                '<td class="td-money" style="font-weight:700;">' + fMoney(anulado ? 0 : (r.total||0) * sign) + '</td>';
+                '<td class="td-money" style="font-weight:700;">' + fMoney(anulado ? 0 : (r.total||0) * sign) + '</td>' +
+                '<td class="td-money">' + fMoney(0) + '</td>';
             tbody.appendChild(tr);
         });
 
-        if (sorted.length === 0) {
+        // AGREGADO — Comprobantes de Liquidación: cada uno en su propia fila, mostrando
+        // solo Fecha, DEL, AL y Monto (columna nueva). No se imprimen N° de resolución ni
+        // serie, y NO intervienen en "Total Ventas Diarias", los demás totales ni el resumen de IVA.
+        var liqLista = liquidacionLeerPeriodo().slice().sort(function(a,b) { return (a.fecha||'').localeCompare(b.fecha||''); });
+        liqLista.forEach(function(l, j) {
+            var trL = document.createElement('tr');
+            trL.innerHTML =
+                '<td>' + (sorted.length + j + 1) + '</td>' +
+                '<td>' + formatFecha(l.fecha) + '</td>' +
+                '<td style="font-family:monospace;">' + escHtml(l.ctrlDel || '—') + '</td>' +
+                '<td style="font-family:monospace;">' + escHtml(l.ctrlAl || '—') + '</td>' +
+                '<td></td>' +
+                '<td class="td-money">' + fMoney(0) + '</td>' +
+                '<td class="td-money">' + fMoney(0) + '</td>' +
+                '<td class="td-money">' + fMoney(0) + '</td>' +
+                '<td class="td-money">' + fMoney(0) + '</td>' +
+                '<td class="td-money">' + fMoney(0) + '</td>' +
+                '<td class="td-money" style="font-weight:700;">' + fMoney(l.monto || 0) + '</td>';
+            tbody.appendChild(trL);
+        });
+        var totLiq = liquidacionTotal(liqLista);
+
+        if (sorted.length === 0 && liqLista.length === 0) {
             var trVacioCf = document.createElement('tr');
-            trVacioCf.innerHTML = '<td colspan="10" style="text-align:center;font-weight:700;padding:14px 0;">SIN MOVIMIENTO</td>';
+            trVacioCf.innerHTML = '<td colspan="11" style="text-align:center;font-weight:700;padding:14px 0;">SIN MOVIMIENTO</td>';
             tbody.appendChild(trVacioCf);
         } else {
             var tfr = document.createElement('tr');
@@ -277,7 +300,8 @@
                 '<td style="text-align:right;">' + fMoney(totExentas) + '</td>' +
                 '<td style="text-align:right;">' + fMoney(totGravadas)+ '</td>' +
                 '<td style="text-align:right;">' + fMoney(totExp)     + '</td>' +
-                '<td style="text-align:right;">' + fMoney(totTotal)   + '</td>';
+                '<td style="text-align:right;">' + fMoney(totTotal)   + '</td>' +
+                '<td style="text-align:right;">' + fMoney(totLiq)     + '</td>';
             tfoot.appendChild(tfr);
         }
         var cfTotals = calcularTotalesCf();
@@ -483,7 +507,7 @@
     // ══════════════════════════════════════════════════════════════════
     var LL_TFOOT_IDS  = { compras: 'llComprasFoot',  cf: 'llCfFoot',  ccf: 'llCcfFoot' };
     var LL_TABLE_IDS  = { compras: 'llComprasTable', cf: 'llCfTable', ccf: 'llCcfTable' };
-    var LL_COLSPANS   = { compras: 12,               cf: 10,          ccf: 11 };
+    var LL_COLSPANS   = { compras: 12,               cf: 11,          ccf: 11 };
 
     function clearFirmaRows() {
         Object.keys(LL_TFOOT_IDS).forEach(function(k) {
@@ -526,7 +550,7 @@
     // ══════════════════════════════════════════════════════════════════
     var LL_COL_WIDTHS_PCT = {
         compras: [3,6,4,14,6,13,6,6,6,6,6,6,6,6],
-        cf:      [3,7,16,16,10,12,12,12,12,12],
+        cf:      [3,7,13,13,8,11,11,11,11,11,11],
         ccf:     [3,6,4,16,17,7,8,8,8,8,8]
     };
 

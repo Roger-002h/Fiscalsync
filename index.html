@@ -1194,6 +1194,22 @@
         }
         .modal-overlay.modal-closing { animation: modalOverlayFadeOut 0.15s ease-in forwards; }
         .modal-overlay.modal-closing > div { animation: modalCardPopOut 0.15s ease-in forwards; }
+        /* AGREGADO — animación sencilla del menú "Agregar" de Consumidor Final
+           (#cfAddMenu). Misma curva y tiempos que los modales: entra con
+           fundido + leve desplazamiento (0.2s) y sale en 0.15s con la clase
+           "closing" (la agrega closeCfAddMenu() en ConsumidorFinal.js). La
+           flecha del botón gira al abrir. Se desactiva con "reducir movimiento". */
+        @keyframes cfAddMenuIn  { from { opacity: 0; transform: translateY(-6px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+        @keyframes cfAddMenuOut { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-6px) scale(0.97); } }
+        #cfAddMenu { transform-origin: top right; }
+        #cfAddMenu.open    { animation: cfAddMenuIn 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
+        #cfAddMenu.closing { display: flex; pointer-events: none; animation: cfAddMenuOut 0.15s ease-in forwards; }
+        #btnAgregarCf svg { transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
+        #btnAgregarCf[aria-expanded="true"] svg { transform: rotate(180deg); }
+        @media (prefers-reduced-motion: reduce) {
+            #cfAddMenu.open, #cfAddMenu.closing { animation: none; }
+            #btnAgregarCf svg { transition: none; }
+        }
         select {
             appearance: none;
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2352525b'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E");
@@ -2105,17 +2121,18 @@
             #llComprasTable colgroup col:nth-child(12) { width: 6%; }   /* AGREGADO NUEVO: IVA Percibido */
             #llComprasTable colgroup col:nth-child(13) { width: 6%; }   /* Total */
             #llComprasTable colgroup col:nth-child(14) { width: 6%; }   /* AGREGADO NUEVO: Compras a Sujetos Excluidos */
-            /* ═══ ANCHOS PROPORCIONALES LIBRO CF (10 cols) ═══ */
+            /* ═══ ANCHOS PROPORCIONALES LIBRO CF (11 cols) ═══ */
             #llCfTable colgroup col:nth-child(1)  { width: 3%; }   /* No. */
             #llCfTable colgroup col:nth-child(2)  { width: 7%; }   /* Fecha */
-            #llCfTable colgroup col:nth-child(3)  { width: 16%; }  /* Del */
-            #llCfTable colgroup col:nth-child(4)  { width: 16%; }  /* Al */
-            #llCfTable colgroup col:nth-child(5)  { width: 10%; }  /* Máq. */
-            #llCfTable colgroup col:nth-child(6)  { width: 12%; }  /* No Sujetas */
-            #llCfTable colgroup col:nth-child(7)  { width: 12%; }  /* Exentas */
-            #llCfTable colgroup col:nth-child(8)  { width: 12%; }  /* Gravadas */
-            #llCfTable colgroup col:nth-child(9)  { width: 12%; }  /* Exportaciones */
-            #llCfTable colgroup col:nth-child(10) { width: 12%; }  /* Total */
+            #llCfTable colgroup col:nth-child(3)  { width: 13%; }  /* Del */
+            #llCfTable colgroup col:nth-child(4)  { width: 13%; }  /* Al */
+            #llCfTable colgroup col:nth-child(5)  { width: 8%; }   /* Máq. */
+            #llCfTable colgroup col:nth-child(6)  { width: 11%; }  /* No Sujetas */
+            #llCfTable colgroup col:nth-child(7)  { width: 11%; }  /* Exentas */
+            #llCfTable colgroup col:nth-child(8)  { width: 11%; }  /* Gravadas */
+            #llCfTable colgroup col:nth-child(9)  { width: 11%; }  /* Exportaciones */
+            #llCfTable colgroup col:nth-child(10) { width: 11%; }  /* Total */
+            #llCfTable colgroup col:nth-child(11) { width: 11%; }  /* Comprobante de Liquidación */
             /* ═══ ANCHOS PROPORCIONALES LIBRO CCF (11 cols) ═══ */
             #llCcfTable colgroup col:nth-child(1)  { width: 3%; }   /* No. */
             #llCcfTable colgroup col:nth-child(2)  { width: 6%; }   /* Fecha */
@@ -5351,9 +5368,20 @@
                     <button onclick="borrarLibro('cf','Ventas Consumidor Final')" class="flex items-center gap-1.5 px-3 py-2 text-[11px] font-semibold rounded-lg border transition" style="color:var(--rp-error);border-color:rgba(248,113,113,0.3);background:rgba(248,113,113,0.05);" onmouseover="this.style.background='rgba(248,113,113,0.12)';this.style.borderColor='rgba(248,113,113,0.5)';" onmouseout="this.style.background='rgba(248,113,113,0.05)';this.style.borderColor='rgba(248,113,113,0.3)';" title="Borrar Todo">
                         <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Borrar
                     </button>
-                    <button onclick="openCfModal()" class="flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white text-[11px] font-semibold rounded-lg hover:bg-blue-500 transition shadow-lg shadow-blue-900/20">
-                        <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i> Agregar
-                    </button>
+                    <div class="hdr-actions-wrap" id="cfAddMenuWrap">
+                        <button id="btnAgregarCf" onclick="toggleCfAddMenu(event)" aria-haspopup="true" aria-expanded="false" class="flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white text-[11px] font-semibold rounded-lg hover:bg-blue-500 transition shadow-lg shadow-blue-900/20">
+                            <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i> Agregar
+                            <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M19 9l-7 7-7-7"/></svg>
+                        </button>
+                        <div id="cfAddMenu" class="hdr-dropdown" role="menu" style="background:var(--rp-surface);border-color:var(--rp-border-strong);min-width:250px;" onclick="closeCfAddMenu()">
+                            <button role="menuitem" onclick="openCfModal()" class="autocomplete-item" style="flex-direction:row;align-items:center;gap:8px;font-weight:600;">
+                                <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i> Agregar documento
+                            </button>
+                            <button role="menuitem" onclick="openLiquidacionModal()" class="autocomplete-item" style="flex-direction:row;align-items:center;gap:8px;font-weight:600;">
+                                <i data-lucide="layers" class="w-3.5 h-3.5"></i> Agregar comprobante de liquidación
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </header>
             <div class="card-bento overflow-hidden">
@@ -6316,10 +6344,11 @@
                             <colgroup>
                                 <col><col><col><col><col>
                                 <col><col><col><col><col>
+                                <col>
                             </colgroup>
                             <thead>
                                 <tr class="ll-libro-header-row">
-                                    <th colspan="10" class="ll-libro-header-cell">
+                                    <th colspan="11" class="ll-libro-header-cell">
                                         <div class="ll-libro-header-inner">
                                             <span class="ll-libro-header-title" id="llCfHeaderTitle"></span>
                                             <span class="ll-libro-header-empresa" id="llCfHeaderEmpresa"></span>
@@ -6338,6 +6367,7 @@
                                     <th style="text-align:right">V. Gravadas</th>
                                     <th style="text-align:right">Exportaciones</th>
                                     <th style="text-align:right">Total Ventas Diarias</th>
+                                    <th style="text-align:right">Comprobante de Liquidación</th>
                                 </tr>
                             </thead>
                             <tbody id="llCfBody"></tbody>
@@ -6750,6 +6780,56 @@
                     <button onclick="saveCfRecord()" class="px-8 py-2 bg-blue-600 text-white text-xs font-bold rounded-lg hover:bg-blue-500 transition">Guardar Cambios</button>
                 </div>
             </div>
+        </footer>
+    </div>
+</div>
+
+<!-- ════════════════════════════════ MODAL COMPROBANTES DE LIQUIDACIÓN (Consumidor Final) -->
+<div id="liquidacionModalForm" class="fixed inset-0 modal-overlay z-50 hidden items-center justify-center p-4" style="display:none">
+    <div class="bg-[var(--rp-surface)] border border-[var(--rp-border)] w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden flex flex-col" style="max-height:90vh;">
+        <header class="px-8 pt-7 pb-5 border-b border-[var(--rp-border)] bg-zinc-950/60 flex-shrink-0">
+            <div class="flex justify-between items-start">
+                <div>
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-zinc-600 mb-1">Libro de Ventas — Consumidor Final — <span id="liquidacionPeriodoLabel"></span></p>
+                    <h2 class="text-white font-semibold text-lg tracking-tight">Comprobantes de Liquidación</h2>
+                </div>
+                <button onclick="closeLiquidacionModal()" class="text-zinc-600 hover:text-white transition mt-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+        </header>
+        <div class="overflow-y-auto flex-1 px-8 py-7">
+            <input type="hidden" id="liq_editIndex" value="-1">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-x-6 gap-y-5">
+                <div class="md:col-span-3"><p class="section-label" id="liquidacionFormTitle">Nuevo comprobante</p></div>
+                <div><label class="f-label">Fecha de Emisión</label><input type="date" id="liq_fecha" class="f-input"></div>
+                <div><label class="f-label">Control Interno DEL</label><input type="text" id="liq_ctrl_del" class="f-input" placeholder="Número inicial" oninput="liqSincronizarAl()"></div>
+                <div><label class="f-label">Control Interno AL</label><input type="text" id="liq_ctrl_al" class="f-input" placeholder="Número final"></div>
+                <div><label class="f-label">Monto ($)</label><input type="number" id="liq_monto" class="f-input" step="0.01" min="0" placeholder="0.00"></div>
+                <div class="md:col-span-3 flex justify-end gap-3">
+                    <button id="liquidacionBtnCancelarEdicion" onclick="_liqResetForm()" style="display:none" class="px-6 py-2 text-xs font-medium text-zinc-400 hover:text-white transition">Cancelar edición</button>
+                    <button id="liquidacionBtnGuardar" onclick="saveLiquidacionRecord()" class="px-8 py-2 bg-blue-600 text-white text-xs font-bold rounded-lg hover:bg-blue-500 transition">Agregar comprobante</button>
+                </div>
+            </div>
+            <div class="mt-8">
+                <p class="section-label">Comprobantes registrados <span id="liquidacionCountLabel" class="ml-2 normal-case font-normal text-zinc-600"></span></p>
+                <div class="overflow-x-auto mt-4">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="border-b border-zinc-900 bg-zinc-950/50">
+                                <th class="px-4 py-3 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Fecha</th>
+                                <th class="px-4 py-3 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Control Int. DEL</th>
+                                <th class="px-4 py-3 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Control Int. AL</th>
+                                <th class="px-4 py-3 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider text-right">Monto</th>
+                                <th class="px-4 py-3 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="liquidacionTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <footer class="px-8 py-5 border-t border-[var(--rp-border)] flex justify-between items-center bg-zinc-950/60 flex-shrink-0">
+            <div class="text-xs text-zinc-500">Total del periodo: <span id="liquidacionTotalLabel" class="font-bold text-white">$0.00</span></div>
+            <button onclick="closeLiquidacionModal()" class="px-6 py-2 text-xs font-medium text-zinc-400 hover:text-white transition">Cerrar</button>
         </footer>
     </div>
 </div>

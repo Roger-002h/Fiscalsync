@@ -505,6 +505,7 @@ function createWindow() {
 
   win.once('ready-to-show', () => {
     win.setTitle(winTitle);
+    win.maximize(); // Abrir siempre maximizada (la barra de tareas sigue visible)
     win.show();
   });
 

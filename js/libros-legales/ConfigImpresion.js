@@ -172,7 +172,7 @@
             compras: ['No.','Fecha','Tipo Doc.','N° Documento / Cód. Generación','NRC','Proveedor',
                 'Compras Exentas Internas','Compras Exentas Import.','Compras Gravadas Internas',
                 'Compras Gravadas Import.','Crédito Fiscal','IVA Percibido','Total Compras','Compras a Sujetos Excluidos'],
-            cf: ['No.','Fecha','Del','Al','Máq. Registradora','V. No Sujetas','V. Exentas','V. Gravadas','Exportaciones','Total Ventas Diarias'],
+            cf: ['No.','Fecha','Del','Al','Máq. Registradora','V. No Sujetas','V. Exentas','V. Gravadas','Exportaciones','Total Ventas Diarias','Comprobante de Liquidación'],
             ccf: ['No.','Fecha','Tipo Doc.','N° Correlativo / Cód. Generación','Nombre del Cliente','NRC',
                 'V. No Sujetas','V. Exentas','V. Gravadas','Débito Fiscal','Total de Ventas']
         };
@@ -239,6 +239,7 @@
                     '<td class="td-money">' + fMoney(210.00) + '</td>' +
                     '<td class="td-money">' + fMoney(0) + '</td>' +
                     '<td class="td-money" style="font-weight:700;">' + fMoney(210.00) + '</td>' +
+                    '<td></td>' +
                     '</tr>');
             }
         } else { // ccf
