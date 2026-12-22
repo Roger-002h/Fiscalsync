@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, session, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, Menu, session, ipcMain, dialog, shell, Notification } = require('electron');
 const path = require('path');
 const fs   = require('fs');
 const { autoUpdater } = require('electron-updater'); // 👈 NUEVO
@@ -293,7 +293,7 @@ function createWindow() {
             const base = ctx.ultimoJsonBase || path.basename(originalName, ext);
             destName = sanitizeFolderName(base) + '.pdf';
             if (ctx.ultimaCarpetaFecha) {
-              dirDestino = path.join(dir, ctx.ultimaCarpetaFecha);
+              dirDestino = path.resolve(dir, ctx.ultimaCarpetaFecha);
               if (!fs.existsSync(dirDestino)) fs.mkdirSync(dirDestino, { recursive: true });
             }
           } else {
@@ -312,12 +312,12 @@ function createWindow() {
             // llega después) se guarde directo junto a él.
             let rutaFinal = destPath;
             if (state === 'completed' && ext === '.json') {
-              const carpetaFecha = _feCarpetaFechaDesdeJson(destPath, dir);
+              const carpetaFecha = _feCarpetaFechaDesdeJson(destPath, _feDirSegunFecha(destPath, dir, ctx.empresaNombre));
               if (carpetaFecha) {
                 try {
                   const nuevoPath = path.join(carpetaFecha, path.basename(destPath));
                   if (!fs.existsSync(nuevoPath)) fs.renameSync(destPath, nuevoPath);
-                  rutaFinal = nuevoPath;
+                  rutaFinal = _feRenombrarSiAplica(nuevoPath);
                 } catch (e) {
                   console.warn('[Facturación Electrónica] No se pudo mover el .json a su carpeta de fecha:', e.message);
                 }
@@ -330,7 +330,8 @@ function createWindow() {
                 // vez de solo el nombre de la carpeta de fecha, para que
                 // el .pdf de este mismo documento (líneas de arriba) se
                 // guarde en el mismo lugar exacto que su .json.
-                ultimaCarpetaFecha: carpetaFecha ? path.relative(dir, carpetaFecha) : null
+                ultimoJsonBase: path.basename(rutaFinal, '.json'),
+                ultimaCarpetaFecha: carpetaFecha || null
               });
             }
 
@@ -3752,6 +3753,874 @@ ipcMain.handle('install-update', () => {
   autoUpdater.quitAndInstall();
 });
 
+
+// Correos y WhatsApp de Facturación Electrónica
+// FiscalSync guarda en la carpeta raíz 'FiscalSync' (ver getExportDir).
+const FE_EXPORT_ROOT_NAME = 'FiscalSync';
+
+function _feVentasListarFacturacionDirs(empresaNombre, anioIni, anioFin, diag) {
+  const cfg = readExportConfig();
+  const rootBase = (cfg.pdfPath && fs.existsSync(cfg.pdfPath)) ? cfg.pdfPath : app.getPath('desktop');
+  const rootDir = path.join(rootBase, FE_EXPORT_ROOT_NAME);
+  const empresaCarpeta = sanitizeFolderName(empresaNombre);
+  const empresaLower = empresaCarpeta.toLowerCase();
+  if (diag) { diag.raiz = rootDir; diag.existeRaiz = fs.existsSync(rootDir); diag.empresaCarpeta = empresaCarpeta; diag.meses = []; }
+  const dirs = [];
+  for (let y = anioIni; y <= anioFin; y++) {
+    const yearDir = path.join(rootDir, 'FiscalSync ' + y);
+    let meses;
+    try { meses = fs.readdirSync(yearDir, { withFileTypes: true }); } catch (e) { continue; }
+    for (const mes of meses) {
+      if (!mes.isDirectory() || mes.name.indexOf('FiscalSync - ') !== 0) continue;
+      const mesDir = path.join(yearDir, mes.name);
+      // La carpeta de la empresa se compara sin distinguir mayúsculas/minúsculas.
+      let empresaDirName = null;
+      try {
+        const hijos = fs.readdirSync(mesDir, { withFileTypes: true });
+        const hit = hijos.filter(h => h.isDirectory() && h.name.trim().toLowerCase() === empresaLower)[0];
+        if (hit) empresaDirName = hit.name;
+        if (diag) diag.meses.push(mes.name + ' [' + hijos.filter(h => h.isDirectory()).map(h => h.name).join(', ') + ']');
+      } catch (e) { continue; }
+      if (!empresaDirName) continue;
+      const facDir = path.join(mesDir, empresaDirName, 'Facturacion');
+      try { if (fs.statSync(facDir).isDirectory()) dirs.push(facDir); } catch (e) { /* no existe: se omite */ }
+    }
+  }
+  if (diag) diag.facturacionDirs = dirs.length;
+  return dirs;
+}
+
+function _feMostrarArchivosEnCarpeta(rutas) {
+  if (!Array.isArray(rutas) || !rutas.length) return;
+  const respaldo = function () { try { shell.showItemInFolder(rutas[0]); } catch (e) { /* no crítico */ } };
+  if (process.platform !== 'win32' || rutas.length < 2) { respaldo(); return; }
+  try {
+    const { execFile } = require('child_process');
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "Add-Type -TypeDefinition @'",
+      "using System;",
+      "using System.Runtime.InteropServices;",
+      "public static class FsSel {",
+      "    [DllImport(\"shell32.dll\", CharSet = CharSet.Unicode)]",
+      "    static extern int SHParseDisplayName(string name, IntPtr bc, out IntPtr pidl, uint sfgaoIn, out uint sfgaoOut);",
+      "    [DllImport(\"shell32.dll\")]",
+      "    static extern int SHOpenFolderAndSelectItems(IntPtr pidlFolder, uint cidl, IntPtr[] apidl, uint dwFlags);",
+      "    [DllImport(\"shell32.dll\")]",
+      "    static extern IntPtr ILFindLastID(IntPtr pidl);",
+      "    [DllImport(\"shell32.dll\")]",
+      "    static extern void ILFree(IntPtr pidl);",
+      "    public static int Seleccionar(string carpeta, string[] archivos) {",
+      "        IntPtr pf; uint attr;",
+      "        int hr = SHParseDisplayName(carpeta, IntPtr.Zero, out pf, 0, out attr);",
+      "        if (hr != 0) return hr;",
+      "        IntPtr[] abs = new IntPtr[archivos.Length];",
+      "        IntPtr[] hijos = new IntPtr[archivos.Length];",
+      "        int n = 0;",
+      "        try {",
+      "            for (int i = 0; i < archivos.Length; i++) {",
+      "                IntPtr p;",
+      "                if (SHParseDisplayName(archivos[i], IntPtr.Zero, out p, 0, out attr) == 0) {",
+      "                    abs[n] = p; hijos[n] = ILFindLastID(p); n++;",
+      "                }",
+      "            }",
+      "            if (n == 0) return 1;",
+      "            IntPtr[] sel = new IntPtr[n];",
+      "            Array.Copy(hijos, sel, n);",
+      "            return SHOpenFolderAndSelectItems(pf, (uint)n, sel, 0);",
+      "        } finally {",
+      "            for (int i = 0; i < n; i++) ILFree(abs[i]);",
+      "            ILFree(pf);",
+      "        }",
+      "    }",
+      "}",
+      "'@",
+      "$rutas = @($env:FS_RUTAS_SEL -split '\\|')",
+      "$carpeta = Split-Path -Parent $rutas[0]",
+      "$r = [FsSel]::Seleccionar($carpeta, [string[]]$rutas)",
+      "if ($r -eq 0) { exit 0 } else { exit 1 }"
+    ].join('\n');
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass',
+       '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+      { windowsHide: true, timeout: 20000, env: Object.assign({}, process.env, { FS_RUTAS_SEL: rutas.join('|') }) },
+      function (err) { if (err) respaldo(); }
+    );
+  } catch (e) { respaldo(); }
+}
+
+// AGREGADO — Copia los archivos al portapapeles de Windows como archivos (igual
+// que seleccionarlos en el Explorador y pulsar Ctrl+C), para que el usuario los
+// pegue en el chat con Ctrl+V. Es una operación normal del sistema operativo:
+// no interactúa con WhatsApp. No copia ni mueve nada en disco. Devuelve
+// { ok, detalle }: si ok es false, detalle explica el motivo y el handler
+// recurre a abrir la carpeta con los documentos.
+function _feCopiarArchivosAlPortapapeles(rutas) {
+  return new Promise(function (resolve) {
+    if (process.platform !== 'win32') { resolve({ ok: false, detalle: 'Copiar al portapapeles solo está disponible en Windows.' }); return; }
+    if (!Array.isArray(rutas) || !rutas.length) { resolve({ ok: false, detalle: 'No hay archivos para copiar.' }); return; }
+    try {
+      const { execFile } = require('child_process');
+      const script = [
+        "$ErrorActionPreference = 'Stop'",
+        "Add-Type -AssemblyName System.Windows.Forms",
+        "$rutas = @($env:FS_RUTAS_SEL -split '\\|')",
+        "$col = New-Object System.Collections.Specialized.StringCollection",
+        "foreach ($r in $rutas) { [void]$col.Add([string]$r) }",
+        "$ok = $false; $ultimo = ''",
+        "for ($i = 0; $i -lt 6 -and -not $ok; $i++) {",
+        "  try { [System.Windows.Forms.Clipboard]::SetFileDropList($col); $ok = $true }",
+        "  catch { $ultimo = $_.Exception.Message; Start-Sleep -Milliseconds 250 }",
+        "}",
+        "if (-not $ok) { [Console]::Error.WriteLine($ultimo); exit 1 }"
+      ].join('\n');
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass',
+         '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+        { windowsHide: true, timeout: 15000, env: Object.assign({}, process.env, { FS_RUTAS_SEL: rutas.join('|') }) },
+        function (err, stdout, stderr) {
+          if (err) {
+            const detalle = String((stderr && String(stderr).trim()) || err.message || 'Error desconocido').slice(0, 500);
+            console.warn('[Facturación Electrónica] No se pudo copiar al portapapeles:', detalle);
+            resolve({ ok: false, detalle: detalle });
+          } else {
+            resolve({ ok: true, detalle: '' });
+          }
+        }
+      );
+    } catch (e) { resolve({ ok: false, detalle: e.message }); }
+  });
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// CAMBIO — Envío por WhatsApp Web: pegado automático + confirmación del Enter.
+// Se ELIMINÓ el aviso flotante «Presionar Ctrl + V» (y su vigía de Ctrl+V):
+// ahora el pegado es automático. WhatsApp Web se abre en el navegador
+// predeterminado (sin cambios), así que FiscalSync no puede leer su contenido;
+// un único proceso PowerShell de apoyo hace lo siguiente:
+//   1) espera a que la ventana en primer plano sea la de WhatsApp (su título
+//      contiene «WhatsApp»);
+//   2) deja una pausa para que el chat termine de cargar (solo cuenta mientras
+//      WhatsApp conserva el primer plano);
+//   3) vuelve a comprobar el primer plano y SOLO entonces simula Ctrl+V (los
+//      archivos ya están en el portapapeles). Si otra ventana tiene el foco, NO
+//      pega: pasa al modo manual (el usuario pega con Ctrl+V);
+//   4) vigila el Enter (solo lectura, GetAsyncKeyState: no lo bloquea ni
+//      registra ninguna otra tecla) con WhatsApp en primer plano. Al detectarlo
+//      avisa al renderer, que marca «Enviado» y escribe el historial.
+// El Enter confirma que el usuario envió desde WhatsApp; no puede confirmar la
+// entrega. Si pasan FE_WA_LIMITE_MIN minutos sin Enter, termina sin registrar.
+// El renderer recibe cada etapa por 'fe-whatsapp-progreso' { ref, etapa }.
+// ══════════════════════════════════════════════════════════════════════
+const FE_WA_CLAVE_VENTANA = 'WhatsApp';  // texto que debe contener el título de la ventana
+const FE_WA_ESPERA_VENTANA_S = 45;       // segundos esperando a que aparezca WhatsApp en primer plano
+const FE_WA_PAUSA_CARGA_MS = 7000;       // pausa para que cargue el chat antes de pegar (ajustable)
+const FE_WA_ENTER_MIN_MS = 1500;         // Enter ignorado justo después de pegar (la vista previa aún carga)
+const FE_WA_LIMITE_MIN = 10;             // tiempo máximo esperando el Enter
+
+let _feWaAsistente = null; // { hijo, sender, ref } — solo un asistente activo a la vez
+
+function _feWaEmitir(sender, ref, etapa) {
+  try {
+    if (sender && !sender.isDestroyed()) sender.send('fe-whatsapp-progreso', { ref: ref, etapa: etapa });
+  } catch (e) { /* no crítico */ }
+}
+
+// CAMBIO — Notificación NATIVA de Windows (centro de notificaciones del sistema) para las etapas
+// del envío por WhatsApp. Se ve sobre el navegador, no roba el foco (no interfiere con el pegado
+// ni con el Enter) y es silenciosa. Cada etapa reemplaza a la anterior (se cierra la previa).
+// No es crítica: si el sistema no las soporta o están desactivadas (p. ej. «No molestar»), se omite.
+const _FE_WA_NOTIF = {
+  'cargando':      'Cargando información…',
+  'pegado':        'Información pegada. Revisa y presiona Enter para enviar.',
+  'manual':        'No se pudo pegar automáticamente. Presiona Ctrl+V en el chat y luego Enter.',
+  'pegado-manual': 'Información pegada. Presiona Enter para enviar.',
+  'enviado':       'Envío confirmado y registrado en el historial.',
+  'expiro':        'No se detectó el envío (Enter). El documento sigue pendiente.'
+};
+let _feWaNotifActual = null;
+
+function _feWaNotificarSistema(etapa) {
+  try {
+    const cuerpo = _FE_WA_NOTIF[etapa];
+    if (!cuerpo || !Notification.isSupported()) return;
+    if (_feWaNotifActual) { try { _feWaNotifActual.close(); } catch (e) { /* ya cerrada */ } _feWaNotifActual = null; }
+    const opciones = { title: 'WhatsApp Web', body: cuerpo, silent: true };
+    const icono = path.join(__dirname, 'icon.ico');
+    if (fs.existsSync(icono)) opciones.icon = icono;
+    const n = new Notification(opciones);
+    _feWaNotifActual = n;
+    n.on('close', function () { if (_feWaNotifActual === n) _feWaNotifActual = null; });
+    n.show();
+  } catch (e) { console.warn('[Facturación Electrónica] No se pudo mostrar la notificación del sistema:', e.message); }
+}
+
+function _feWaDetenerAsistente(avisarCancelado) {
+  const a = _feWaAsistente;
+  _feWaAsistente = null;
+  if (!a) return;
+  try { a.hijo.kill(); } catch (e) { /* ya terminó */ }
+  if (avisarCancelado) _feWaEmitir(a.sender, a.ref, 'cancelado');
+}
+
+function _feWaIniciarAsistente(sender, ref) {
+  _feWaDetenerAsistente(true);
+  if (process.platform !== 'win32') return false;
+  try {
+    const { spawn } = require('child_process');
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      "Add-Type -TypeDefinition @'",
+      "using System;",
+      "using System.Text;",
+      "using System.Runtime.InteropServices;",
+      "public static class FsWa {",
+      "    [DllImport(\"user32.dll\")] static extern short GetAsyncKeyState(int vKey);",
+      "    [DllImport(\"user32.dll\")] static extern IntPtr GetForegroundWindow();",
+      "    [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);",
+      "    [DllImport(\"user32.dll\")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);",
+      "    public static bool Contiene(string clave) {",
+      "        StringBuilder sb = new StringBuilder(512);",
+      "        GetWindowText(GetForegroundWindow(), sb, 512);",
+      "        return sb.ToString().IndexOf(clave, StringComparison.OrdinalIgnoreCase) >= 0;",
+      "    }",
+      "    public static bool Tecla(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }",
+      "    public static void CtrlV() {",
+      "        keybd_event(0x11, 0, 0, UIntPtr.Zero);",
+      "        keybd_event(0x56, 0, 0, UIntPtr.Zero);",
+      "        keybd_event(0x56, 0, 2, UIntPtr.Zero);",
+      "        keybd_event(0x11, 0, 2, UIntPtr.Zero);",
+      "    }",
+      "}",
+      "'@",
+      "function Emitir($t) { [Console]::Out.WriteLine($t); [Console]::Out.Flush() }",
+      "$clave = $env:FS_WA_CLAVE",
+      "$pausa = [int]$env:FS_WA_PAUSA_MS",
+      "$espera = [int]$env:FS_WA_ESPERA_S",
+      "$minEnter = [int]$env:FS_WA_ENTER_MIN_MS",
+      "$limite = (Get-Date).AddMinutes([int]$env:FS_WA_LIMITE_MIN)",
+      "Emitir 'ESPERANDO'",
+      "$t0 = Get-Date",
+      "$enfocada = $false",
+      "while ((((Get-Date) - $t0).TotalSeconds) -lt $espera) {",
+      "  if ([FsWa]::Contiene($clave)) { $enfocada = $true; break }",
+      "  Start-Sleep -Milliseconds 150",
+      "}",
+      "$auto = $false",
+      "if ($enfocada) {",
+      "  Emitir 'CARGANDO'",
+      "  $acum = 0; $t1 = Get-Date",
+      "  while ($acum -lt $pausa -and (((Get-Date) - $t1).TotalSeconds) -lt 60) {",
+      "    if ([FsWa]::Contiene($clave)) { $acum += 100 }",
+      "    Start-Sleep -Milliseconds 100",
+      "  }",
+      "  if ($acum -ge $pausa -and [FsWa]::Contiene($clave)) {",
+      "    while ([FsWa]::Tecla(0x11) -or [FsWa]::Tecla(0x56)) { Start-Sleep -Milliseconds 30 }",
+      "    if ([FsWa]::Contiene($clave)) { [FsWa]::CtrlV(); $auto = $true; Emitir 'PEGADO_AUTO' }",
+      "  }",
+      "}",
+      "if (-not $auto) {",
+      "  Emitir 'MANUAL'",
+      "  while ([FsWa]::Tecla(0x11) -and [FsWa]::Tecla(0x56)) { Start-Sleep -Milliseconds 30 }",
+      "  $visto = $false",
+      "  while ((Get-Date) -lt $limite) {",
+      "    if ([FsWa]::Contiene($clave) -and [FsWa]::Tecla(0x11) -and [FsWa]::Tecla(0x56)) { $visto = $true; break }",
+      "    Start-Sleep -Milliseconds 20",
+      "  }",
+      "  if (-not $visto) { Emitir 'EXPIRO'; exit 2 }",
+      "  Emitir 'PEGADO_MANUAL'",
+      "}",
+      "Start-Sleep -Milliseconds $minEnter",
+      "while ([FsWa]::Tecla(0x0D)) { Start-Sleep -Milliseconds 30 }",
+      "while ((Get-Date) -lt $limite) {",
+      "  if ([FsWa]::Contiene($clave) -and [FsWa]::Tecla(0x0D)) { Emitir 'ENTER'; exit 0 }",
+      "  Start-Sleep -Milliseconds 20",
+      "}",
+      "Emitir 'EXPIRO'",
+      "exit 2"
+    ].join('\n');
+    const hijo = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+       '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+      {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: Object.assign({}, process.env, {
+          FS_WA_CLAVE: FE_WA_CLAVE_VENTANA,
+          FS_WA_PAUSA_MS: String(FE_WA_PAUSA_CARGA_MS),
+          FS_WA_ESPERA_S: String(FE_WA_ESPERA_VENTANA_S),
+          FS_WA_ENTER_MIN_MS: String(FE_WA_ENTER_MIN_MS),
+          FS_WA_LIMITE_MIN: String(FE_WA_LIMITE_MIN)
+        })
+      }
+    );
+    const asistente = { hijo: hijo, sender: sender, ref: ref };
+    _feWaAsistente = asistente;
+    const etapas = {
+      ESPERANDO: 'esperando', CARGANDO: 'cargando', PEGADO_AUTO: 'pegado',
+      MANUAL: 'manual', PEGADO_MANUAL: 'pegado-manual', ENTER: 'enviado', EXPIRO: 'expiro'
+    };
+    let resto = '';
+    hijo.stdout.on('data', function (d) {
+      resto += String(d);
+      const lineas = resto.split(/\r?\n/);
+      resto = lineas.pop();
+      lineas.forEach(function (l) {
+        const etapa = etapas[l.trim()];
+        if (!etapa) return;
+        _feWaNotificarSistema(etapa);
+        if (etapa === 'enviado' || etapa === 'expiro') {
+          if (_feWaAsistente === asistente) _feWaAsistente = null;
+          try { hijo.kill(); } catch (e) { /* ya terminó */ }
+        }
+        _feWaEmitir(sender, ref, etapa);
+      });
+    });
+    hijo.on('error', function (e) {
+      console.warn('[Facturación Electrónica] No se pudo iniciar el asistente de WhatsApp:', e.message);
+      if (_feWaAsistente === asistente) { _feWaAsistente = null; _feWaEmitir(sender, ref, 'error'); }
+    });
+    hijo.on('exit', function () {
+      // Terminó sin enviar «enviado»/«expiro» (p. ej. falló el script): se avisa para no dejar esperando.
+      if (_feWaAsistente === asistente) { _feWaAsistente = null; _feWaEmitir(sender, ref, 'error'); }
+    });
+    return true;
+  } catch (e) {
+    console.warn('[Facturación Electrónica] No se pudo iniciar el asistente de WhatsApp:', e.message);
+    _feWaAsistente = null;
+    return false;
+  }
+}
+app.on('before-quit', function () { _feWaDetenerAsistente(false); });
+
+// CAMBIO — además de abrir WhatsApp Web (enlace oficial, mensaje escrito sin
+// enviar), ahora deja el JSON y el PDF copiados en el portapapeles: en el chat
+// basta Ctrl+V para adjuntar ambos. Solo si no se pudo copiar, se muestra la
+// carpeta con los documentos (comportamiento anterior). Con soloCopiar:true
+// solo se vuelven a copiar los archivos (sin abrir WhatsApp).
+ipcMain.handle('fe-whatsapp-abrir', async (event, { telefono, mensaje, archivos, soloCopiar, ref } = {}) => {
+  try {
+    const digitos = String(telefono || '').replace(/\D/g, '');
+    if (!/^\d{10,15}$/.test(digitos)) return { error: 'El número telefónico no es válido.' };
+
+    let texto = String(mensaje == null ? '' : mensaje);
+    if (texto.length > 1500) texto = texto.slice(0, 1500);
+
+    const pedidas = Array.isArray(archivos) ? archivos.filter(function (p) { return typeof p === 'string' && p; }) : [];
+    // CAMBIO — además de .json/.pdf (ventas individuales) se aceptan .csv y .zip: son los
+    // archivos que genera Reportes DTE → «Enviar Documentación» (anexos y ZIP de ventas).
+    const rutas = pedidas.filter(function (p) { return /\.(json|pdf|csv|zip)$/i.test(p) && fs.existsSync(p); });
+    const noExisten = pedidas.filter(function (p) { return rutas.indexOf(p) === -1; });
+
+    // CAMBIO — etapas de progreso hacia el renderer (ver 'fe-whatsapp-progreso').
+    const sender = event.sender;
+    const refSeguro = String(ref || '').slice(0, 80);
+    if (refSeguro && !soloCopiar) _feWaEmitir(sender, refSeguro, 'preparando');
+
+    let copia = { ok: false, detalle: 'No se encontraron los archivos en disco: ' + (noExisten.join(' | ') || '(sin rutas)') };
+    if (rutas.length > 0) {
+      copia = await _feCopiarArchivosAlPortapapeles(rutas);
+      if (copia.ok && noExisten.length) copia = { ok: false, detalle: 'Faltan archivos en disco: ' + noExisten.join(' | ') };
+    }
+    const copiados = copia.ok;
+
+    if (soloCopiar) {
+      return copiados ? { ok: true, copiados: true } : { error: 'No se pudieron copiar los documentos al portapapeles.', detalle: copia.detalle };
+    }
+
+    const url = 'https://web.whatsapp.com/send?phone=' + digitos + '&text=' + encodeURIComponent(texto);
+    if (refSeguro) _feWaEmitir(sender, refSeguro, 'abriendo');
+    // CAMBIO — el asistente (pegado automático + Enter) arranca ANTES de abrir el navegador
+    // para no perder el cambio de ventana. Solo si los archivos quedaron en el portapapeles.
+    const asistenteActivo = !!(copiados && refSeguro && _feWaIniciarAsistente(sender, refSeguro));
+    try {
+      await shell.openExternal(url);
+    } catch (eAbrir) {
+      if (asistenteActivo) _feWaDetenerAsistente(false);
+      throw eAbrir;
+    }
+
+    if (!copiados) {
+      // Respaldo: mostrar los documentos en su carpeta (solo lectura), todos seleccionados.
+      try {
+        const porCarpeta = new Map();
+        for (const p of rutas) {
+          const carpeta = path.dirname(p);
+          if (!porCarpeta.has(carpeta)) porCarpeta.set(carpeta, []);
+          porCarpeta.get(carpeta).push(p);
+        }
+        setTimeout(function () {
+          porCarpeta.forEach(function (grupo) { _feMostrarArchivosEnCarpeta(grupo); });
+        }, 700);
+      } catch (e) { /* mostrar la carpeta no es crítico */ }
+    }
+
+    return { ok: true, copiados: copiados, detalleCopia: copia.detalle, automatico: asistenteActivo };
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+
+ipcMain.handle('fe-correos-listar-documentos', async (event, params) => {
+  try {
+    const empresaNombre = params && typeof params.empresaNombre === 'string' ? params.empresaNombre.trim() : '';
+    if (!empresaNombre) return { error: 'No se recibió la empresa activa.' };
+    const normalizar = (n) => n.replace(/\.(json|pdf)$/i, '').replace(/\s*\(\d+\)$/, '').toLowerCase();
+    const documentos = [];
+
+    const tomarFecha = (fechaDir) => {
+      let files;
+      try { files = fs.readdirSync(fechaDir, { withFileTypes: true }); } catch (e) { return; }
+      const pdfs = {};
+      for (const f of files) {
+        if (f.isFile() && path.extname(f.name).toLowerCase() === '.pdf') {
+          const base = normalizar(f.name);
+          if (!pdfs[base]) pdfs[base] = [];
+          pdfs[base].push(f.name);
+        }
+      }
+      for (const f of files) {
+        if (!f.isFile() || path.extname(f.name).toLowerCase() !== '.json') continue;
+        const candidatos = pdfs[normalizar(f.name)] || [];
+        const baseExacta = f.name.slice(0, -5).toLowerCase();
+        const exacto = candidatos.find(n => n.slice(0, -4).toLowerCase() === baseExacta);
+        const pdf = exacto || candidatos[0] || '';
+        documentos.push({ jsonPath: path.join(fechaDir, f.name), pdfPath: pdf ? path.join(fechaDir, pdf) : '' });
+      }
+    };
+
+    for (const facDir of _feVentasListarFacturacionDirs(empresaNombre, 2000, 2100)) {
+      let tipos;
+      try { tipos = fs.readdirSync(facDir, { withFileTypes: true }); } catch (e) { continue; }
+      for (const tipo of tipos) {
+        if (!tipo.isDirectory() || tipo.name === 'Reportes') continue;
+        const tipoDir = path.join(facDir, tipo.name);
+        if (FE_REGEX_CARPETA_FECHA.test(tipo.name)) { tomarFecha(tipoDir); continue; } // estructura antigua sin tipo
+        let fechas;
+        try { fechas = fs.readdirSync(tipoDir, { withFileTypes: true }); } catch (e) { continue; }
+        for (const fecha of fechas) {
+          if (fecha.isDirectory() && FE_REGEX_CARPETA_FECHA.test(fecha.name)) tomarFecha(path.join(tipoDir, fecha.name));
+        }
+      }
+    }
+    return { ok: true, documentos };
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+
+
+function _feRutaConfigNombreDte() {
+  return path.join(app.getPath('userData'), 'rename-dte-config.json');
+}
+function _feLeerRenombrarDte() {
+  try {
+    return JSON.parse(fs.readFileSync(_feRutaConfigNombreDte(), 'utf8')).renombrar === true;
+  } catch (e) {
+    return false;
+  }
+}
+ipcMain.handle('fe-get-renombrar-dte', async () => ({ ok: true, renombrar: _feLeerRenombrarDte() }));
+
+ipcMain.handle('fe-set-renombrar-dte', async (event, enabled) => {
+  try {
+    const renombrar = (enabled === true);
+    fs.writeFileSync(_feRutaConfigNombreDte(), JSON.stringify({ renombrar: renombrar }, null, 2), 'utf8');
+    return { ok: true, renombrar: renombrar };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+function _feNombreCortoDte(ident) {
+  const m = /^DTE-(\d{2})-[A-Z0-9]{8}-(\d{15})$/.exec(String((ident && ident.numeroControl) || ''));
+  if (!m || m[1] !== String(ident.tipoDte)) return null;
+  return 'DTE-' + m[1] + '-' + m[2];
+}
+
+// Carpeta "Facturacion" del mes según la fecha de emisión del .json.
+function _feDirSegunFecha(jsonPath, dirPorDefecto, empresaNombre) {
+  try {
+    const ident = JSON.parse(fs.readFileSync(jsonPath, 'utf8').replace(/^\uFEFF/, '')).identificacion;
+    const m = /^(\d{4})-(\d{2})-\d{2}/.exec(String(ident.fecEmi || ''));
+    const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+    const mes = m && meses[Number(m[2]) - 1];
+    return mes ? _feGetFacturacionDir(mes + ' ' + m[1], empresaNombre) : dirPorDefecto;
+  } catch (e) { return dirPorDefecto; }
+}
+
+// Nombre corto (solo documentos nuevos y con la opción activa). Devuelve la ruta final.
+function _feRenombrarSiAplica(jsonPath) {
+  try {
+    if (!_feLeerRenombrarDte()) return jsonPath;
+    const corto = _feNombreCortoDte(JSON.parse(fs.readFileSync(jsonPath, 'utf8').replace(/^\uFEFF/, '')).identificacion);
+    const nuevo = corto && path.join(path.dirname(jsonPath), corto + '.json');
+    if (!nuevo || fs.existsSync(nuevo)) return jsonPath;
+    fs.renameSync(jsonPath, nuevo);
+    return nuevo;
+  } catch (e) { return jsonPath; }
+}
+
+// Reportes DTE
+function _feGetReportesDir(mesLabel, empresaNombre) {
+  const facturacionDir = _feGetFacturacionDir(mesLabel, empresaNombre);
+  const reportesDir = path.join(facturacionDir, 'Reportes');
+  if (!fs.existsSync(reportesDir)) fs.mkdirSync(reportesDir, { recursive: true });
+  return reportesDir;
+}
+
+ipcMain.handle('fe-reportes-guardar-pdf', async (event, { htmlSnapshot, fileName, mesLabel, empresaNombre, headerTemplate, footerTemplate, noAbrir } = {}) => {
+  let pdfWin = null;
+  try {
+    if (!htmlSnapshot) return { error: 'No se recibió el contenido del reporte' };
+    const destDir  = _feGetReportesDir(mesLabel, empresaNombre);
+    let safeName   = sanitizeFolderName(fileName || 'Reporte.pdf');
+    if (!/\.pdf$/i.test(safeName)) safeName += '.pdf';
+    const destPath = path.join(destDir, safeName);
+
+    pdfWin = new BrowserWindow({ show: false, webPreferences: { offscreen: true } });
+    await pdfWin.loadURL('data:text/html;charset=UTF-8,' + encodeURIComponent(htmlSnapshot));
+
+    // CAMBIO — si el renderer manda encabezado/pie (los 3 reportes con el
+    // diseño nuevo), se imprime carta VERTICAL con encabezado y pie en cada
+    // página ("Página X de Y"). Sin plantillas, se conserva el comportamiento
+    // anterior (carta horizontal, márgenes por defecto).
+    const _conPlantillas = !!(headerTemplate || footerTemplate);
+    const buffer = await pdfWin.webContents.printToPDF(_conPlantillas ? {
+      printBackground: true,
+      pageSize: 'Letter',
+      landscape: false,
+      displayHeaderFooter: true,
+      headerTemplate: headerTemplate || '<span></span>',
+      footerTemplate: footerTemplate || '<span></span>',
+      margins: { top: 1.0, bottom: 0.8, left: 0.4, right: 0.4 }
+    } : {
+      printBackground: true,
+      pageSize: 'Letter',
+      landscape: true,
+      margins: { marginType: 'default' }
+    });
+    fs.writeFileSync(destPath, buffer);
+
+    // Igual que con los PDF de Facturación (ver 'fe-descarga-completada'),
+    // se abre automáticamente para que el usuario lo vea de inmediato.
+    if (!noAbrir) shell.openPath(destPath).catch(function() {});
+
+    return { ok: true, path: destPath };
+  } catch (e) {
+    return { error: e.message };
+  } finally {
+    if (pdfWin && !pdfWin.isDestroyed()) pdfWin.destroy();
+  }
+});
+
+ipcMain.handle('fe-reportes-guardar-csv', async (event, { content, fileName, mesLabel, empresaNombre } = {}) => {
+  try {
+    if (typeof content !== 'string') return { error: 'No se recibió el contenido del reporte' };
+    const destDir  = _feGetReportesDir(mesLabel, empresaNombre);
+    let safeName   = sanitizeFolderName(fileName || 'Reporte.csv');
+    if (!/\.csv$/i.test(safeName)) safeName += '.csv';
+    const destPath = path.join(destDir, safeName);
+    // CORRECCIÓN — el BOM UTF-8 (que sí se usa para los CSV de Clientes,
+    // pensados para abrirse directo en Excel) rompe el validador de carga
+    // de Hacienda: antepone un carácter invisible al primer campo de la
+    // primera fila (la columna "fecha"), y Hacienda exige que ese campo
+    // tenga EXACTAMENTE 10 caracteres ("DD/MM/AAAA") — con el BOM de más,
+    // lo rechaza con "Formato de Fecha no es correcto". Los Anexo 1/Anexo 2
+    // reales que Hacienda sí aceptó (compartidos por el usuario) tampoco
+    // llevan BOM. Se guarda el archivo tal cual, sin BOM.
+    fs.writeFileSync(destPath, content, 'utf8');
+    return { ok: true, path: destPath };
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+
+const FE_VENTAS_REGEX_ISO = /^\d{4}-\d{2}-\d{2}$/;
+
+let _feVentasZipEnCurso = false;
+
+function _feVentasCarpetaAIso(nombre) {
+  if (!FE_REGEX_CARPETA_FECHA.test(nombre)) return null;
+  const p = nombre.split('-');
+  return p[2] + '-' + p[1] + '-' + p[0];
+}
+
+function _feVentasIsoACarpeta(iso) {
+  const p = iso.split('-');
+  return p[2] + '-' + p[1] + '-' + p[0];
+}
+
+function _feVentasValidarParams(params) {
+  const p = params || {};
+  const empresaNombre = typeof p.empresaNombre === 'string' ? p.empresaNombre.trim() : '';
+  if (!empresaNombre) return { error: 'No se recibió la empresa activa.' };
+  const ini = p.fechaInicio;
+  const fin = p.fechaFin;
+  if (typeof ini !== 'string' || typeof fin !== 'string' || !FE_VENTAS_REGEX_ISO.test(ini) || !FE_VENTAS_REGEX_ISO.test(fin)) {
+    return { error: 'Las fechas no tienen un formato válido.' };
+  }
+  if (isNaN(Date.parse(ini)) || isNaN(Date.parse(fin))) return { error: 'Las fechas no son válidas.' };
+  if (ini > fin) return { error: 'La fecha inicial no puede ser posterior a la fecha final.' };
+  const anioIni = parseInt(ini.slice(0, 4), 10);
+  const anioFin = parseInt(fin.slice(0, 4), 10);
+  if (anioIni < 2000 || anioFin > 2100) return { error: 'El rango de fechas está fuera de lo permitido.' };
+  return { empresaNombre, ini, fin, anioIni, anioFin };
+}
+
+function _feVentasRecolectar(empresaNombre, iniIso, finIso, anioIni, anioFin, diag) {
+  const vistos = new Set();
+  const carpetas = new Set();
+  const archivos = [];
+  if (diag) { diag.tipos = []; diag.fechasFueraDeRango = 0; diag.fechasFuera = new Set(); }
+
+  // Agrega los .pdf/.json de UNA carpeta de fecha si está dentro del rango.
+  const tomarFecha = (fechaDir, fechaNombre, tipoNombre) => {
+    const iso = _feVentasCarpetaAIso(fechaNombre);
+    if (!iso) return;
+    if (iso < iniIso || iso > finIso) { if (diag) { diag.fechasFueraDeRango++; diag.fechasFuera.add(iso); } return; }
+    let files;
+    try { files = fs.readdirSync(fechaDir, { withFileTypes: true }); } catch (e) { return; }
+    for (const f of files) {
+      if (!f.isFile()) continue;
+      const ext = path.extname(f.name).toLowerCase();
+      if (ext !== '.pdf' && ext !== '.json') continue;
+      const rel = 'Facturacion/' + (tipoNombre ? tipoNombre + '/' : '') + fechaNombre + '/' + f.name;
+      const clave = rel.toLowerCase();
+      if (vistos.has(clave)) continue; // mismo archivo en dos meses de trabajo: se incluye una sola vez
+      vistos.add(clave);
+      carpetas.add((tipoNombre || '') + '/' + fechaNombre);
+      archivos.push({ abs: path.join(fechaDir, f.name), rel });
+    }
+  };
+
+  for (const facDir of _feVentasListarFacturacionDirs(empresaNombre, anioIni, anioFin, diag)) {
+    let tipos;
+    try { tipos = fs.readdirSync(facDir, { withFileTypes: true }); } catch (e) { continue; }
+    for (const tipo of tipos) {
+      if (!tipo.isDirectory() || tipo.name === 'Reportes') continue;
+      const tipoDir = path.join(facDir, tipo.name);
+      // Estructura antigua: carpeta de fecha directamente en Facturacion (sin tipo).
+      if (FE_REGEX_CARPETA_FECHA.test(tipo.name)) { tomarFecha(tipoDir, tipo.name, null); continue; }
+      if (diag && diag.tipos.indexOf(tipo.name) === -1) diag.tipos.push(tipo.name);
+      let fechas;
+      try { fechas = fs.readdirSync(tipoDir, { withFileTypes: true }); } catch (e) { continue; }
+      for (const fecha of fechas) {
+        if (!fecha.isDirectory()) continue;
+        tomarFecha(path.join(tipoDir, fecha.name), fecha.name, tipo.name);
+      }
+    }
+  }
+  return { archivos, carpetas: carpetas.size };
+}
+
+ipcMain.handle('fe-ventas-buscar', async (event, params) => {
+  try {
+    const v = _feVentasValidarParams(params);
+    if (v.error) return { error: v.error };
+    const diag = {};
+    const r = _feVentasRecolectar(v.empresaNombre, v.ini, v.fin, v.anioIni, v.anioFin, diag);
+    const out = { ok: true, archivos: r.archivos.length, carpetas: r.carpetas };
+    if (r.archivos.length === 0) {
+      // Solo para poder ver DÓNDE se buscó cuando no se encuentra nada.
+      out.detalle = 'Carpeta raíz: ' + diag.raiz + (diag.existeRaiz ? '' : ' (NO existe)') +
+        '\nEmpresa buscada: ' + diag.empresaCarpeta +
+        '\nMeses encontrados: ' + (diag.meses.length ? diag.meses.join(' | ') : 'ninguno') +
+        '\nCarpetas "Facturacion" de la empresa: ' + diag.facturacionDirs +
+        '\nTipos de documento vistos: ' + (diag.tipos.length ? diag.tipos.join(', ') : 'ninguno') +
+        '\nCarpetas de fecha fuera del rango: ' + diag.fechasFueraDeRango +
+        (diag.fechasFuera.size ? ' (' + Array.from(diag.fechasFuera).sort().slice(0, 10).map(_feVentasIsoACarpeta).join(', ') + ')' : '');
+    }
+    return out;
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+
+ipcMain.handle('fe-ventas-comprimir', async (event, params) => {
+  if (_feVentasZipEnCurso) return { error: 'Ya hay una generación en curso. Espera a que termine.' };
+  _feVentasZipEnCurso = true;
+  let partPath = null;
+  try {
+    const v = _feVentasValidarParams(params);
+    if (v.error) return { error: v.error };
+    const mesLabel = params && typeof params.mesLabel === 'string' ? params.mesLabel.trim() : '';
+    if (!mesLabel) return { error: 'No se recibió el mes de trabajo.' };
+
+    let archiver;
+    try { archiver = require('archiver'); } catch (e) {
+      return { error: 'Falta la dependencia "archiver". Ejecuta "npm install" en la carpeta del proyecto.' };
+    }
+
+    const r = _feVentasRecolectar(v.empresaNombre, v.ini, v.fin, v.anioIni, v.anioFin);
+    if (r.archivos.length === 0) return { ok: true, vacio: true }; // nunca se crea un zip vacío
+
+    const destDir = _feGetReportesDir(mesLabel, v.empresaNombre);
+    const nombreZip = 'Ventas_' + _feVentasIsoACarpeta(v.ini) + '_a_' + _feVentasIsoACarpeta(v.fin) + '.zip';
+    const destPath = path.join(destDir, nombreZip);
+    partPath = destPath + '.part';
+
+    await new Promise((resolve, reject) => {
+      const out = fs.createWriteStream(partPath);
+      const archive = archiver('zip', { zlib: { level: 6 } });
+      out.on('close', resolve);
+      out.on('error', reject);
+      archive.on('error', reject);
+      archive.on('warning', (err) => {
+        if (err && err.code === 'ENOENT') console.warn('[Ventas ZIP] archivo omitido:', err.message);
+        else reject(err);
+      });
+      archive.pipe(out);
+      for (const a of r.archivos) archive.file(a.abs, { name: a.rel }); // solo lee el original
+      archive.finalize();
+    });
+
+    fs.renameSync(partPath, destPath);
+    partPath = null;
+    if (!(params && params.noAbrir)) shell.showItemInFolder(destPath);
+    return { ok: true, path: destPath, archivos: r.archivos.length, carpetas: r.carpetas };
+  } catch (e) {
+    return { error: e.message };
+  } finally {
+    _feVentasZipEnCurso = false;
+    if (partPath) { try { fs.unlinkSync(partPath); } catch (e) { /* noop */ } }
+  }
+});
+
+// Novedades tras actualizar
+function getUpdateConfigPath() {
+  return path.join(app.getPath('userData'), 'update-config.json');
+}
+
+function readUpdateConfig() {
+  try {
+    const p = getUpdateConfigPath();
+    if (!fs.existsSync(p)) return { autoUpdate: false, pendingWhatsNew: null };
+    const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return {
+      autoUpdate: parsed.autoUpdate === true,
+      pendingWhatsNew: (parsed.pendingWhatsNew && parsed.pendingWhatsNew.version) ? parsed.pendingWhatsNew : null
+    };
+  } catch (e) {
+    return { autoUpdate: false, pendingWhatsNew: null };
+  }
+}
+
+function writeUpdateConfig(cfg) {
+  fs.writeFileSync(getUpdateConfigPath(), JSON.stringify(cfg, null, 2), 'utf8');
+}
+
+// info.releaseNotes (GitHub) puede ser un string (HTML) o un arreglo
+// [{ version, note }]. Se normaliza siempre a un solo string.
+function _normalizarNotasRelease(releaseNotes) {
+  if (!releaseNotes) return '';
+  if (typeof releaseNotes === 'string') return releaseNotes;
+  if (Array.isArray(releaseNotes)) {
+    return releaseNotes.map(function (r) {
+      if (!r) return '';
+      const titulo = r.version ? '<h3>' + r.version + '</h3>' : '';
+      return titulo + (r.note || '');
+    }).join('\n');
+  }
+  return '';
+}
+
+function _guardarNovedadesPendientes(info) {
+  try {
+    if (!info || !info.version) return;
+    const cfg = readUpdateConfig();
+    cfg.pendingWhatsNew = {
+      version: info.version,
+      notes: _normalizarNotasRelease(info.releaseNotes)
+    };
+    writeUpdateConfig(cfg);
+  } catch (e) {
+    console.warn('[FiscalSync][actualizaciones] no se pudieron guardar las novedades:', e.message);
+  }
+}
+
+// Compara versiones tipo 1.2.3 (suficiente para este proyecto). Devuelve
+// 1 si a > b, -1 si a < b, 0 si son iguales.
+function _compararVersiones(a, b) {
+  const pa = String(a || '').split('-')[0].split('.').map(function (n) { return parseInt(n, 10) || 0; });
+  const pb = String(b || '').split('-')[0].split('.').map(function (n) { return parseInt(n, 10) || 0; });
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  return 0;
+}
+
+// Revisión al iniciar: solo si el interruptor está activo, con la app
+// instalada (en desarrollo no hay releases) y unos segundos después de abrir
+// para no frenar el arranque. Cualquier error (sin internet, GitHub caído)
+// se ignora en silencio: se reintenta en el próximo inicio.
+function _iniciarRevisionAutomaticaActualizaciones() {
+  try {
+    if (!app.isPackaged) return;
+    if (!readUpdateConfig().autoUpdate) return;
+    setTimeout(function () {
+      autoUpdater.checkForUpdates().catch(function (e) {
+        console.warn('[FiscalSync][actualizaciones] revisión automática falló:', e && e.message);
+      });
+    }, 8000);
+  } catch (e) {
+    console.warn('[FiscalSync][actualizaciones] no se pudo iniciar la revisión automática:', e.message);
+  }
+}
+
+ipcMain.handle('get-update-config', async () => {
+  try {
+    return { ok: true, config: { autoUpdate: readUpdateConfig().autoUpdate } };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('set-auto-update', async (event, enabled) => {
+  try {
+    const cfg = readUpdateConfig();
+    cfg.autoUpdate = (enabled === true);
+    writeUpdateConfig(cfg);
+    return { ok: true, config: { autoUpdate: cfg.autoUpdate } };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+// Devuelve las novedades SOLO si la app ya está corriendo en esa versión
+// (es decir, la actualización terminó de instalarse). Si la versión actual
+// ya es mayor que la guardada, se descartan; si es menor (se descargó pero
+// aún no se instaló), se conservan para cuando se instale.
+ipcMain.handle('get-pending-whats-new', async () => {
+  try {
+    const cfg = readUpdateConfig();
+    const p = cfg.pendingWhatsNew;
+    if (!p) return { ok: true, pending: null };
+    const cmp = _compararVersiones(app.getVersion(), p.version);
+    if (cmp === 0) return { ok: true, pending: { version: p.version, notes: p.notes || '' } };
+    if (cmp > 0) { cfg.pendingWhatsNew = null; writeUpdateConfig(cfg); }
+    return { ok: true, pending: null };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('clear-pending-whats-new', async () => {
+  try {
+    const cfg = readUpdateConfig();
+    cfg.pendingWhatsNew = null;
+    writeUpdateConfig(cfg);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
 autoUpdater.on('checking-for-update', () => {
   sendUpdateStatus('checking');
 });
@@ -3770,6 +4639,7 @@ autoUpdater.on('download-progress', (progress) => {
 
 autoUpdater.on('update-downloaded', (info) => {
   sendUpdateStatus('downloaded', { version: info.version });
+  _guardarNovedadesPendientes(info);
   // Instalación silenciosa y automática: sin diálogo, sin preguntar nada.
   // isSilent=true (no muestra el instalador de Windows), isForceRunAfter=true (reabre la app sola)
   setTimeout(() => {

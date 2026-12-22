@@ -254,6 +254,8 @@
 
     // ── Admin Panel ──
     function openAdminPanel() {
+        loadRenombrarDteUI();
+        loadAutoUpdateUI();
         var modal = document.getElementById('adminUsersModal');
         modal.style.display = 'flex';
         modal.classList.remove('hidden');
@@ -553,3 +555,26 @@
         renderAdminUserList();
         showToast('Usuario eliminado', 'success');
     }); }
+
+    function _pintarRenombrarDte(on) {
+        var el = document.getElementById('adminRenombrarDteToggle');
+        if (!el) return;
+        el.classList.toggle('on', on);
+        el.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+
+    function loadRenombrarDteUI() {
+        if (!window.fiscalAPI || !window.fiscalAPI.getRenombrarDte) return;
+        window.fiscalAPI.getRenombrarDte().then(function(res) {
+            if (res && res.ok) _pintarRenombrarDte(res.renombrar);
+        });
+    }
+
+    function toggleRenombrarDte() {
+        var el = document.getElementById('adminRenombrarDteToggle');
+        if (!el || !window.fiscalAPI || !window.fiscalAPI.setRenombrarDte) return;
+        window.fiscalAPI.setRenombrarDte(!el.classList.contains('on')).then(function(res) {
+            if (res && res.ok) _pintarRenombrarDte(res.renombrar);
+            else fsAlert('No se pudo guardar la preferencia.');
+        });
+    }

@@ -30,6 +30,8 @@
     // desde la pestaña nueva de Hacienda) se guarden en:
     // Gestión → [Mes de trabajo] → [Empresa] → Facturacion
     function _feEnviarContexto() {
+        _feMesIndex = new Date().getMonth();
+        _feAnio     = new Date().getFullYear();
         var empresaId = _facturacionElecActiva && _facturacionElecActiva.empresaId;
         if (!empresaId) return;
         var emp = empresas.find(function(e) { return e.id === empresaId; });
@@ -77,6 +79,7 @@
     // variables de período (para que, si el usuario entra a Gestión más
     // adelante, ya abra directamente en el período correcto).
     function _sincronizarMesGestionConFE() {
+        return; // Sin selector de mes en Facturación Electrónica: Gestión conserva el suyo.
         if (currentMonth === _feMesIndex && currentYear === _feAnio) return;
 
         var haySesionGestionMismaEmpresa = !!activeEmpresaId &&
@@ -222,8 +225,10 @@
 
         var empresaId = _facturacionElecActiva && _facturacionElecActiva.empresaId;
         if (!empresaId) return;
-        var anio = _feAnio;
-        var mes  = _feMesIndex;
+        // El período lo define la fecha de emisión del documento.
+        var fec  = /^(\d{4})-(\d{2})-\d{2}/.exec(String((json.identificacion || {}).fecEmi || ''));
+        var anio = fec ? Number(fec[1]) : new Date().getFullYear();
+        var mes  = fec ? Number(fec[2]) - 1 : new Date().getMonth();
 
         var id = json.identificacion || {};
         var codigoGenNorm = normalizeUUID(gv(id, 'codigoGeneracion') || '');
@@ -336,13 +341,8 @@
         // pantallas empiezan ya sincronizadas. Si todavía no hay ninguna
         // sesión de Gestión para esta empresa, se mantiene el
         // comportamiento de siempre (mes/año actual por defecto).
-        if (activeEmpresaId === empresaId) {
-            _feMesIndex = currentMonth;
-            _feAnio     = currentYear;
-        } else {
-            _feMesIndex = new Date().getMonth();
-            _feAnio     = new Date().getFullYear();
-        }
+        _feMesIndex = new Date().getMonth();
+        _feAnio     = new Date().getFullYear();
         _feUpdateMesLabel();
         _feEnviarContexto();
         _mostrarFacturacionElec('facturacionSelectScreen');
@@ -1247,6 +1247,7 @@
     // sigue apuntando al mismo período sin importar cuál de las dos
     // pantallas esté activa en ese momento.
     function _sincronizarMesFEconGestion() {
+        return; // Sin selector de mes en Facturación Electrónica: Gestión conserva el suyo.
         if (_feMesIndex === currentMonth && _feAnio === currentYear) return;
         _feMesIndex = currentMonth;
         _feAnio     = currentYear;

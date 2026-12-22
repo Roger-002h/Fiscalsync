@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('fiscalAPI', {
+    buscarVentasZip: (params) => ipcRenderer.invoke('fe-ventas-buscar', params),
+    generarVentasZip: (params) => ipcRenderer.invoke('fe-ventas-comprimir', params),
+    guardarReporteCsv: (params) => ipcRenderer.invoke('fe-reportes-guardar-csv', params),
+    guardarReportePdf: (params) => ipcRenderer.invoke('fe-reportes-guardar-pdf', params),
 
     // Abrir diálogo para seleccionar carpeta
     selectFolder: () => ipcRenderer.invoke('select-folder'),
@@ -107,6 +111,14 @@ contextBridge.exposeInMainWorld('fiscalAPI', {
     checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
 
     // Devuelve la versión instalada actualmente (fuente: app.getVersion())
+    abrirWhatsAppFE: (params) => ipcRenderer.invoke('fe-whatsapp-abrir', params),
+    onWhatsAppProgreso: (callback) => ipcRenderer.on('fe-whatsapp-progreso', (event, data) => callback(data)),
+    getRenombrarDte: () => ipcRenderer.invoke('fe-get-renombrar-dte'),
+    setRenombrarDte: (enabled) => ipcRenderer.invoke('fe-set-renombrar-dte', enabled),
+    getUpdateConfig: () => ipcRenderer.invoke('get-update-config'),
+    setAutoUpdate: (enabled) => ipcRenderer.invoke('set-auto-update', enabled),
+    getPendingWhatsNew: () => ipcRenderer.invoke('get-pending-whats-new'),
+    clearPendingWhatsNew: () => ipcRenderer.invoke('clear-pending-whats-new'),
     getAppVersion: () => ipcRenderer.invoke('get-app-version'),
 
     // Instala la actualización ya descargada y reinicia la app
@@ -331,6 +343,7 @@ contextBridge.exposeInMainWorld('qrScan', {
 // Se expone por separado para compatibilidad con el módulo de correos
 // que detecta window.electronAPI.sendEmail, selectFolder, readFolder
 contextBridge.exposeInMainWorld('electronAPI', {
+    listarDocumentosCorreoFE: (params) => ipcRenderer.invoke('fe-correos-listar-documentos', params),
 
     // Enviar correo vía nodemailer (main process) — equivalente al VBA CDO SMTP 465 SSL
     sendEmail: (data) => ipcRenderer.invoke('send-email', data),
