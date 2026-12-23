@@ -1,5 +1,7 @@
-## Novedades de la versión 1.42.6
+## Novedades de la versión 1.42.7
+
+### Nuevas funciones
+- Clientes: nuevo icono de basurero junto al buscador para eliminar todos los clientes guardados de la empresa activa. Pide confirmación antes de borrar.
 
 ### Mejoras internas
-- Versión de prueba de la actualización automática: el programa descarga e instala la nueva versión y vuelve a abrirse.
-- Se mantienen las funciones, los datos y las configuraciones de la versión 1.42.0.
+- Se mantienen las funciones, los datos y las configuraciones de las versiones anteriores.

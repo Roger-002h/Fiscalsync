@@ -581,6 +581,20 @@
     }
 
     // ── Importar / Exportar CSV (diálogos nativos de Electron) ──────────
+    // Elimina TODOS los clientes guardados de la empresa activa (con confirmación).
+    function _feClientesEliminarTodos() {
+        var ctx = _feClientesEmpresaActual();
+        if (!ctx) return;
+        var total = _feClientesCache.length;
+        if (!total) { fsAlert('Esta empresa no tiene clientes guardados.'); return; }
+        fsConfirm('¿Eliminar TODOS los clientes (' + total + ') de "' + ctx.nombre + '"? Esta acción no se puede deshacer.', function() {
+            var actual = _feClientesEmpresaActual();
+            if (!actual || actual.id !== ctx.id) return;
+            _feClientesCache = [];
+            _feClientesPersistir(function() { _feClientesRender(); });
+        });
+    }
+
     function _feClientesImportar() {
         var ctx = _feClientesEmpresaActual();
         if (!ctx || !window.fiscalAPI || !window.fiscalAPI.importarClientesFE) return;
