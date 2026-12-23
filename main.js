@@ -3710,8 +3710,8 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
-  // Ya NO se revisa automáticamente al iniciar — el usuario la busca manualmente
-  // desde el botón "Actualizaciones" en la interfaz.
+  // Revisa al abrir solo si "Actualizaciones Automáticas" está activo.
+  _iniciarRevisionAutomaticaActualizaciones();
 
   // AGREGADO — al abrir la app, organiza solas (una sola vez) las carpetas
   // de Facturación Electrónica de TODAS las empresas/meses que ya existan
