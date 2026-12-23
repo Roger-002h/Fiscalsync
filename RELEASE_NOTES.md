@@ -1,4 +1,4 @@
-## Novedades de la versión 1.42.4
+## Novedades de la versión 1.42.5
 
 ### Mejoras internas
 - Versión de prueba de la actualización automática: el programa descarga e instala la nueva versión y vuelve a abrirse.
