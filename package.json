@@ -1,6 +1,6 @@
 {
   "name": "fiscalsync",
-  "version": "1.42.0",
+  "version": "1.42.1",
   "description": "Sistema Fiscal Offline — FiscalSync",
   "main": "main.js",
   "scripts": {
