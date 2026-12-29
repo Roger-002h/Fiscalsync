@@ -259,7 +259,7 @@
         //    Escritorio/FiscalSync - [Mes]/[Empresa]/ sin pedir carpeta al usuario ──
         if (window.fiscalAPI && window.fiscalAPI.isElectron && window.fiscalAPI.saveExportFile) {
             var mesLabel = _anual ? ('Anual ' + opts.anio) : (MONTH_NAMES[currentMonth] + ' ' + currentYear);
-            window.fiscalAPI.saveExportFile({
+            (window._csvGuardar || window.fiscalAPI.saveExportFile)({
                 mes:      mesLabel,
                 empresa:  empRazonCompleta || 'Sin_Empresa',
                 fileName: finalFilename,

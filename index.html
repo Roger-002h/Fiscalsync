@@ -3993,6 +3993,10 @@ html[data-theme="light"] #feReportesDropdown select {
                  themeToggleLabel), solo que ahora viven ahí en vez de aquí. El
                  nuevo orden de la barra es: Admin | Escaneo QR. -->
             <div style="display:flex;align-items:center;gap:4px;">
+                <button onclick="abrirEnviarDocumentacion()" title="Enviar Documentación" style="display:flex;align-items:center;gap:5px;background:none;border:none;cursor:pointer;font-size:9px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--rp-text-secondary);font-family:'Inter',sans-serif;padding:4px 8px;border-radius:6px;transition:all 0.2s;position:relative;" onmouseover="this.style.color='var(--rp-text-primary)';this.style.background='var(--rp-border)';" onmouseout="this.style.color='var(--rp-text-secondary)';this.style.background='none';">
+                    <i data-lucide="send" style="width:11px;height:11px;"></i>
+                    Enviar Documentación
+                </button>
                 <button onclick="openAdminPanel()" title="Panel de Administración" style="display:flex;align-items:center;gap:5px;background:none;border:none;cursor:pointer;font-size:9px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--rp-text-secondary);font-family:'Inter',sans-serif;padding:4px 8px;border-radius:6px;transition:all 0.2s;position:relative;" onmouseover="this.style.color='var(--rp-text-primary)';this.style.background='var(--rp-border)';" onmouseout="this.style.color='var(--rp-text-secondary)';this.style.background='none';">
                     <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                     Admin
@@ -8856,6 +8860,7 @@ html[data-theme="light"] #feReportesDropdown select {
     <script src="js/correo/Correo.js"></script>
     <script src="js/importacion/ImportacionJSON.js"></script>
     <script src="js/importacion/ImportacionCSV.js"></script>
+    <script src="js/enviar-documentacion/EnviarDocumentacion.js"></script>
     <script src="js/proveedores/Proveedores.js"></script>
     <script src="js/clientes/Clientes.js"></script>
     <script src="js/empleados/Empleados.js"></script>

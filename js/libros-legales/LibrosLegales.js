@@ -728,7 +728,7 @@
                 var _mesLabelPdf = MONTH_NAMES[currentMonth] + ' ' + currentYear;
                 var _empRazonPdf = emp ? emp.razon : 'Sin_Empresa';
 
-                window.fiscalAPI.saveLibroPdf(snapshot.htmlSnapshot, _fileName, _mesLabelPdf, _empRazonPdf).then(function(res) {
+                (window._pdfGuardar || window.fiscalAPI.saveLibroPdf)(snapshot.htmlSnapshot, _fileName, _mesLabelPdf, _empRazonPdf).then(function(res) {
                     _cleanup();
                     if (res && res.ok) {
                         showToast('PDF guardado en: ' + res.path, 'success');

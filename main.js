@@ -672,7 +672,7 @@ function sanitizeFolderName(name) {
 // Devuelve (y crea si hace falta) la carpeta de destino para una empresa y un mes dados.
 // mesLabel esperado con formato "Nombre_del_Mes Año" (ej. "Julio 2026").
 // tipo: 'csv' | 'pdf' — determina qué carpeta raíz configurada usar (Cambio 03).
-function getExportDir(mesLabel, empresaNombre, tipo) {
+function getExportDir(mesLabel, empresaNombre, tipo, soloRuta) {
   const cfg = readExportConfig();
   const customRoot = tipo === 'pdf' ? cfg.pdfPath : cfg.csvPath;
   const rootBase = (customRoot && fs.existsSync(customRoot)) ? customRoot : app.getPath('desktop');
@@ -686,6 +686,8 @@ function getExportDir(mesLabel, empresaNombre, tipo) {
   const yearDir     = path.join(rootDir, 'FiscalSync ' + year);
   const mesDir      = path.join(yearDir, 'FiscalSync - ' + sanitizeFolderName(mesLabel));
   const empresaDir  = path.join(mesDir, sanitizeFolderName(empresaNombre));
+
+  if (soloRuta) return empresaDir;
 
   if (!fs.existsSync(rootDir))     fs.mkdirSync(rootDir, { recursive: true });
   if (!fs.existsSync(yearDir))     fs.mkdirSync(yearDir, { recursive: true });
@@ -1554,6 +1556,44 @@ ipcMain.handle('fe-clientes-exportar-csv', async (event, { empresaId, empresaNom
 // save-export-file — Guarda cualquier archivo exportado (CSV, XLS, JSON, etc.)
 // directamente en [Raíz]/FiscalSync/FiscalSync [Año]/FiscalSync - [Mes]/[Empresa]/ sin mostrar ningún diálogo.
 // Recibe: { mes, empresa, fileName, content, encoding }
+// ── Enviar Documentación (modo Gestión) ──
+ipcMain.handle('envdoc-ruta', async (event, { tipo, mes, empresa, fileName }) => {
+  try {
+    let nombre = String(fileName).replace(/[\\/:*?"<>|]/g, '_');
+    if (tipo === 'pdf') nombre = nombre.replace(/\s+/g, '_');
+    const ruta = path.join(getExportDir(mes, empresa, tipo, true), nombre);
+    return { path: ruta, existe: fs.existsSync(ruta) };
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+
+ipcMain.handle('envdoc-zip', async (event, entradas) => {
+  try {
+    const archiver = require('archiver');
+    const cfg = readExportConfig();
+    const base = (cfg.csvPath && fs.existsSync(cfg.csvPath)) ? cfg.csvPath : app.getPath('desktop');
+    const dir = path.join(base, 'FiscalSync', 'Envios');
+    fs.mkdirSync(dir, { recursive: true });
+    const destino = path.join(dir, 'Documentacion_Masiva_' + new Date().toISOString().replace(/[:.]/g, '-') + '.zip');
+    const validas = (entradas || []).filter(a => fs.existsSync(a.path) && fs.statSync(a.path).size > 0);
+    if (!validas.length) return { error: 'No hay archivos para comprimir.' };
+    await new Promise((resolve, reject) => {
+      const salida = fs.createWriteStream(destino);
+      const zip = archiver('zip');
+      salida.on('close', resolve);
+      salida.on('error', reject);
+      zip.on('error', reject);
+      zip.pipe(salida);
+      validas.forEach(a => zip.file(a.path, { name: a.carpeta.map(sanitizeFolderName).concat(a.nombre || path.basename(a.path)).join('/') }));
+      zip.finalize();
+    });
+    return { ok: true, path: destino };
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+
 ipcMain.handle('save-export-file', async (event, { mes, empresa, fileName, content, encoding }) => {
   try {
     const destDir  = getExportDir(mes, empresa, 'csv');

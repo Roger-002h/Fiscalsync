@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('fiscalAPI', {
     // Guarda cualquier archivo exportado (CSV, XLS, JSON, etc.) directamente en
     // Escritorio/FiscalSync - [Mes]/[Empresa]/<fileName> sin mostrar ningún diálogo.
     // params: { mes, empresa, fileName, content, encoding }
+    envDocRuta: (params) => ipcRenderer.invoke('envdoc-ruta', params),
+    envDocZip: (entradas) => ipcRenderer.invoke('envdoc-zip', entradas),
     saveExportFile: (params) => ipcRenderer.invoke('save-export-file', params),
 
     // ── CAMBIO 9: Verificación de Estado DGII ──────────────────────────
